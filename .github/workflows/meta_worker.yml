@@ -1,0 +1,31 @@
+name: meta-worker
+
+run-name: meta-worker ${{ inputs.job }}
+
+# 6 Dec 2026 owner: Meta 21 + 22 AI-lane workers run HERE (public night-runner repo) because dileep123 allows only 20 runs at once.
+# Same as dileep123-droid/shorts-render meta_worker.yml, plus PUBLIC_LOG=1 -> this public log shows counts only.
+# run-name must stay exactly "meta-worker <cfg key>": lane.py finds its run by that title.
+
+on:
+  workflow_dispatch:
+    inputs:
+      job: { description: 'R2 key of the worker config json', required: true }
+
+permissions:
+  contents: read
+
+jobs:
+  work:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    env:
+      PUBLIC_LOG: "1"
+      CF_R2_ENDPOINT: ${{ secrets.CF_R2_ENDPOINT }}
+      CF_R2_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+      CF_R2_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install -q playwright==1.48.0 boto3 > /dev/null && python -m playwright install --with-deps chromium > /dev/null 2>&1
+      - run: python meta_worker.py "${{ inputs.job }}"
