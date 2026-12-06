@@ -202,6 +202,30 @@ if len(dead) > 5: problems.append(f"{len(dead)} Meta accounts without a live wor
 out.append(""); out.append("| account | worker | last sign of life | running for | sent / answered / failed | open tabs |"); out.append("|---|---|---|---|---|---|")
 out += detail
 
+# 3b. 6 Dec 14:40 owner: "## Answers made" - exact answers COLLECTED by the lane, per account. Source: lane.py writes
+# health/answers_<IST date>.json = {"Meta 7": {"13": 112, ...}, "_min": {"Meta 7": {"2026-12-06 14:02": 3}}} (IST).
+# today = sum of the hour buckets of today's file; last hour = exact last 60 minutes from the minute stamps (yesterday's file too
+# just after midnight). Keys starting with "_" are not accounts.
+def answers_section(today, yday, now_t, accs):
+    g = lambda t: time.strftime("%Y-%m-%d %H:%M", time.gmtime(t + 19800))
+    lo, hi = g(now_t - 3600), g(now_t)
+    names = {f"Meta {a}" for a in accs} | {k for k in today if not k.startswith("_")}
+    last, tod = {}, {}
+    for d in (today, yday):
+        for k, v in (d.get("_min") or {}).items():
+            last[k] = last.get(k, 0) + sum(n for mm, n in v.items() if lo < mm <= hi); names.add(k)
+    for k, v in today.items():
+        if not k.startswith("_"): tod[k] = sum(v.values())
+    rows = ["## Answers made (collected by the lane; last hour = last 60 min, today = IST day)", "| account | last hour | today |", "|---|---|---|"]
+    for k in sorted(names, key=lambda x: int(re.sub(r"\D", "", x) or 0)):
+        rows.append(f"| {k} | {last.get(k, 0)} | {tod.get(k, 0)} |")
+    rows.append(f"| **TOTAL** | **{sum(last.values())}** | **{sum(tod.values())}** |")
+    return rows
+try:
+    _d = lambda t: time.strftime("%Y-%m-%d", time.gmtime(t + 19800))
+    out.append(""); out += answers_section(getj(f"{P}health/answers_{_d(now)}.json") or {}, getj(f"{P}health/answers_{_d(now - 3600)}.json") or {} if _d(now - 3600) != _d(now) else {}, now, accs)
+except Exception as e: out.append(f"## Answers made: could not read ({type(e).__name__})")
+
 # 4. GitHub accounts (list kept privately in R2; public check of each login, no tokens needed)
 ga = getj(P + "health/gh_accounts.json") or []
 if ga:
