@@ -30,13 +30,13 @@ loop() { local name=$1 pause=$2; shift 2
     for c in "$@"; do (cd "$AP" && eval "python $c" >> "$L/${name}_loop_console.txt" 2>&1); done
     for i in $(seq 1 $((pause / 10))); do [ -f "$MB_DATA/.journal/STOP_LOOPS" ] && break; sleep 10; done
   done; }
-loop lang4 1200 "lang_queue.py check 500" "lang_queue.py send 500" &
-loop mockq 1800 "mock_queue.py check 200" "mock_queue.py send 200" &
-loop review2 1800 "reels_teach.py send 200" &
-loop review 1800 "reels_review.py send 200" &
-loop final 1200 "final_queue.py apply" "final_queue.py send 300" "final_queue.py mock" &
-loop style 1200 "style_queue.py apply" "style_queue.py send 2000" &
-loop polish 1200 "polish_queue.py apply" "polish_queue.py send 2500" &
+loop lang4 600 "lang_queue.py check 500" "lang_queue.py send 500" &
+loop mockq 900 "mock_queue.py check 200" "mock_queue.py send 200" &
+loop review2 900 "reels_teach.py send 200" &
+loop review 900 "reels_review.py send 200" &
+loop final 600 "final_queue.py apply" "final_queue.py send 300" "final_queue.py mock" &
+loop style 600 "style_queue.py apply" "style_queue.py send 2000" &
+loop polish 600 "polish_queue.py apply" "polish_queue.py send 2500" &
 
 # heartbeat (health check reads it) + sync to R2 every 15 min + logs to R2
 ( n=0; while [ ! -f "$MB_DATA/.journal/STOP_LOOPS" ]; do
