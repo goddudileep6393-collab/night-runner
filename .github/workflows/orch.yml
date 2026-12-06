@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.14" }
-      - run: pip install -q boto3
+      - run: pip install -q boto3 kaggle
       - name: orchestrator
         env:
           ORCH_DRY: ${{ inputs.dry }}
@@ -32,4 +32,25 @@ jobs:
           CF_R2_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
           GITHUB_TOKEN2: ${{ secrets.META_GH_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          KAGGLE_KEY1: ${{ inputs.dry == '0' && secrets.KAGGLE_KEY1 || '' }}
+          KAGGLE_KEY2: ${{ inputs.dry == '0' && secrets.KAGGLE_KEY2 || '' }}
+          KAGGLE_KEY3: ${{ inputs.dry == '0' && secrets.KAGGLE_KEY3 || '' }}
+          KAGGLE_KEY4: ${{ inputs.dry == '0' && secrets.KAGGLE_KEY4 || '' }}
+          KAGGLE_KEY5: ${{ inputs.dry == '0' && secrets.KAGGLE_KEY5 || '' }}
+          KAGGLE_KEY6: ${{ inputs.dry == '0' && secrets.KAGGLE_KEY6 || '' }}
+          KAGGLE_KEY7: ${{ inputs.dry == '0' && secrets.KAGGLE_KEY7 || '' }}
+          KAGGLE_KEY8: ${{ inputs.dry == '0' && secrets.KAGGLE_KEY8 || '' }}
+          KAGGLE_KEY9: ${{ inputs.dry == '0' && secrets.KAGGLE_KEY9 || '' }}
+          KAGGLE_KEY10: ${{ inputs.dry == '0' && secrets.KAGGLE_KEY10 || '' }}
+          KAGGLE_KEY11: ${{ inputs.dry == '0' && secrets.KAGGLE_KEY11 || '' }}
+          KAGGLE_KEY12: ${{ inputs.dry == '0' && secrets.KAGGLE_KEY12 || '' }}
+          KAGGLE_KEY13: ${{ inputs.dry == '0' && secrets.KAGGLE_KEY13 || '' }}
+          KAGGLE_KEY14: ${{ inputs.dry == '0' && secrets.KAGGLE_KEY14 || '' }}
+          KAGGLE_KEY15: ${{ inputs.dry == '0' && secrets.KAGGLE_KEY15 || '' }}
+          KAGGLE_KEY16: ${{ inputs.dry == '0' && secrets.KAGGLE_KEY16 || '' }}
+          KAGGLE_KEY17: ${{ inputs.dry == '0' && secrets.KAGGLE_KEY17 || '' }}
+          KAGGLE_KEY18: ${{ inputs.dry == '0' && secrets.KAGGLE_KEY18 || '' }}
+          KAGGLE_KEY19: ${{ inputs.dry == '0' && secrets.KAGGLE_KEY19 || '' }}
+          KAGGLE_KEY20: ${{ inputs.dry == '0' && secrets.KAGGLE_KEY20 || '' }}
+          KAGGLE_KEY21: ${{ inputs.dry == '0' && secrets.KAGGLE_KEY21 || '' }}
         run: bash orch/run.sh
