@@ -118,6 +118,7 @@ out.append("")
 out.append(f"## Meta workers: {len(alive_w)}/{len(accs) - len(stopped)} alive | GitHub worker runs running/queued: {gh_busy}")
 if dead: out.append(f"- no live worker (starting or down): Meta {', '.join(dead)}")
 if block: out.append(f"- STOP PAGE / RULES BLOCK: Meta {', '.join(block)}"); problems.append("Meta blocked: " + ", ".join(block))
+else: out.append("- blocked Meta accounts (stop page / rules): none")
 if stopped: out.append(f"- stopped by the lane (blocked/rested): Meta {', '.join(stopped)}")
 if len(dead) > 5: problems.append(f"{len(dead)} Meta accounts without a live worker")
 
