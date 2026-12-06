@@ -1,0 +1,41 @@
+name: clip-worker
+
+run-name: clip-worker meta${{ inputs.account }}
+
+# Built 6 Dec 2026 (owner reviews + deploys): Meta AI video clips on GitHub, one run = one Meta account.
+# Jobs, session, prompts, chat + video links and the clips live only in the private R2 bucket; this public log prints ids/states/counts.
+# Copy to the repo as: .github/workflows/clip_worker.yml   and   clip_worker.py (repo root, next to meta_worker.py).
+# One run per account at a time: a second dispatch for the same account waits (a newer pending one replaces an older pending one).
+
+on:
+  workflow_dispatch:
+    inputs:
+      account: { description: 'Meta account number (e.g. 10)', required: true }
+      max_min: { description: 'run length in minutes (sending stops 30 min before)', required: false, default: '300' }
+
+concurrency:
+  group: clip-worker-${{ inputs.account }}
+  cancel-in-progress: false
+
+jobs:
+  clips:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    env:
+      CF_R2_ENDPOINT: ${{ secrets.CF_R2_ENDPOINT }}
+      CF_R2_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+      CF_R2_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+      ACCOUNT: ${{ inputs.account }}
+      MAX_MIN: ${{ inputs.max_min }}
+      MAX_INFLIGHT: "8"
+      FIRST_LOOK_S: "240"
+      STAGGER_S: "10"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install -q playwright==1.48.0 boto3 && python -m playwright install --with-deps chromium > /dev/null
+      - run: sudo apt-get update -qq > /dev/null && sudo apt-get install -y -qq ffmpeg > /dev/null && ffprobe -version | head -1
+      - run: |
+          case "$ACCOUNT" in (*[!0-9]*|'') echo "account must be a number"; exit 1;; esac
+          python clip_worker.py "$ACCOUNT"
