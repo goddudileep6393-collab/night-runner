@@ -19,6 +19,7 @@ rm -f "$AL/STOP" "$AL/STOP_NOW" "$AL/runner.lock" "$MB_DATA/.journal/STOP_LOOPS"
 # lane.py, restarted if it dies (like lane_watchdog on the laptop)
 ( while [ ! -f "$MB_DATA/.journal/STOP_LOOPS" ]; do
     rm -f "$AL/runner.lock"; (cd "$AL" && python -u lane.py >> "$L/lane_console.log" 2>&1)
+    rm -f "$AL/STOP_NOW"
     [ -f "$MB_DATA/.journal/STOP_LOOPS" ] || { echo "$(date) lane exited - restart in 30 s" >> "$L/lane_console.log"; sleep 30; }
   done ) &
 LANE_PID=$!
@@ -40,6 +41,7 @@ loop polish 1200 "polish_queue.py apply" "polish_queue.py send 2500" &
 # heartbeat (health check reads it) + sync to R2 every 15 min + logs to R2
 ( n=0; while [ ! -f "$MB_DATA/.journal/STOP_LOOPS" ]; do
     python "$O/orch_beat.py" >> "$L/beat.log" 2>&1
+    python "$O/orch_io.py" codepull >> "$L/code.log" 2>&1; tail -1 "$L/code.log" 2>/dev/null | grep -q LANE_RESTART && [ ! -f "$L/.code_seen_$(tail -1 "$L/code.log" | cut -d' ' -f3)" ] && { touch "$L/.code_seen_$(tail -1 "$L/code.log" | cut -d' ' -f3)" "$AL/STOP_NOW"; say "new lane.py - lane restarts at its round end"; }
     [ "$DRY" != "1" ] && python "$O/orch_lock.py" refresh >> "$L/beat.log" 2>&1
     n=$((n + 1)); if [ $((n % 3)) -eq 0 ]; then python "$O/orch_io.py" sync >> "$L/sync.log" 2>&1; python "$O/orch_beat.py" logs >> "$L/beat.log" 2>&1; fi
     sleep 300; done ) &
