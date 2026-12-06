@@ -106,17 +106,23 @@ def snapshot():
     putj(P + "chain.json", {"base": stamp, "delta_used": old.get("delta_used"), "incs": []})
     putj(P + "base_latest.json", {"stamp": stamp, "started": t0})
     print("snapshot: files", len(listing), "| took", round(time.time() - t0), "s")
-def codepull():   # 6 Dec owner "change something in the middle": laptop push_code.py -> R2 s2work/orch/code/latest.json -> applied here within 5 min
-    lat = getj(P + "code/latest.json"); vf = os.path.join(D, ".journal", "code_v")
-    if not lat or (os.path.exists(vf) and open(vf).read().strip() == lat["v"]): return
-    if lat["v"] <= (getj(P + "chain.json") or {}).get("base", ""): return   # older than the data we started from -> already inside it
-    tf = tarfile.open(fileobj=io.BytesIO(s3.get_object(Bucket=B, Key=lat["key"])["Body"].read()), mode="r:gz"); n = 0; lane = False
-    for m in tf.getmembers():
-        if not m.isfile() or ".." in m.name or m.name.startswith("/"): continue
-        dst = os.path.join(D, m.name); os.makedirs(os.path.dirname(dst), exist_ok=True)
-        open(dst, "wb").write(tf.extractfile(m).read()); n += 1   # mtime = now, so the next sync carries it into the snapshot
-        if m.name.endswith("ai_lane/lane.py"): lane = True
-    os.makedirs(os.path.dirname(vf), exist_ok=True); open(vf, "w").write(lat["v"])
-    print("code update", lat["v"], n, "files" + (" LANE_RESTART" if lane else ""), flush=True)
+def codepull():   # 6 Dec owner "change something in the middle": laptop push_code.py -> R2 s2work/orch/code/<v>.tar.gz -> applied here within 5 min
+    # 6 Dec 16:45: apply EVERY update newer than the last applied one, in order (was: only latest.json -> quick pushes in a row were lost)
+    vf = os.path.join(D, ".journal", "code_v"); done = open(vf).read().strip() if os.path.exists(vf) else ""
+    base = (getj(P + "chain.json") or {}).get("base", "")
+    ks = []
+    for pg in s3.get_paginator("list_objects_v2").paginate(Bucket=B, Prefix=P + "code/"):
+        ks += [o["Key"] for o in pg.get("Contents", []) if o["Key"].endswith(".tar.gz")]
+    for key in sorted(ks):
+        v = key.rsplit("/", 1)[1][:-7]
+        if v <= done or v <= base: continue   # applied already / older than the data we started from
+        tf = tarfile.open(fileobj=io.BytesIO(s3.get_object(Bucket=B, Key=key)["Body"].read()), mode="r:gz"); n = 0; lane = False
+        for m in tf.getmembers():
+            if not m.isfile() or ".." in m.name or m.name.startswith("/"): continue
+            dst = os.path.join(D, m.name); os.makedirs(os.path.dirname(dst), exist_ok=True)
+            open(dst, "wb").write(tf.extractfile(m).read()); n += 1   # mtime = now, so the next sync carries it into the snapshot
+            if m.name.endswith("ai_lane/lane.py"): lane = True
+        os.makedirs(os.path.dirname(vf), exist_ok=True); open(vf, "w").write(v); done = v
+        print("code update", v, n, "files" + (" LANE_RESTART" if lane else ""), flush=True)
 if __name__ == "__main__":
     {"restore": restore, "sync": sync, "snapshot": snapshot, "codepull": codepull}[sys.argv[1]]()
