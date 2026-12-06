@@ -57,6 +57,13 @@ for i in $(seq 1 90); do pgrep -f "python -u lane.py" >/dev/null || break; sleep
 sleep 20
 python "$O/orch_io.py" snapshot > "$L/snapshot.log" 2>&1; say "snapshot: $(tail -1 "$L/snapshot.log" | tr -cd '0-9 |a-z:' | cut -c1-60)"
 python "$O/orch_beat.py" logs >> "$L/beat.log" 2>&1
+if [ "$DRY" = "1" ]; then   # trial report: what it WOULD have done (counts), logs to s2work/orch/logs/<run>/ for the laptop to compare
+  J="$MB_DATA/.journal/deleted.txt"
+  say "TRIAL would have: inbox jobs $(grep -c '/DRY-R2-PutObject/s2work/ai_lane/workers/w[0-9]*/inbox/' "$J" 2>/dev/null) | GitHub POSTs $(grep -c '/DRY-GH-POST' "$J" 2>/dev/null) | other R2 writes $(grep -c '/DRY-R2-' "$J" 2>/dev/null)"
+  say "TRIAL lane: $(python "$O/orch_beat.py" counts 2>/dev/null) | errors in lane log: $(grep -c 'error' "$AL/lane.log" 2>/dev/null)"
+  cp "$J" "$L/trial_journal.txt" 2>/dev/null
+  ORCH_DRY=0 PYTHONPATH= python "$O/orch_beat.py" logs >> "$L/beat.log" 2>&1 && say "trial logs saved to R2"
+fi
 if [ "$DRY" != "1" ]; then
   python "$O/orch_lock.py" release
   if ! python "$O/orch_lock.py" stopasked; then python "$O/orch_lock.py" next && say "next run requested"; fi
