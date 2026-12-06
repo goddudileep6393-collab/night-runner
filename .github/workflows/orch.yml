@@ -1,0 +1,35 @@
+name: orch
+run-name: orchestrator ${{ inputs.dry == '1' && '(trial - no Meta, no writes)' || '' }}
+# 6 Dec 2026 owner: the whole laptop orchestrator (lane + 7 app loops) runs here; data in R2; laptop optional.
+# Each run ~320 min, then it saves a snapshot to R2 and starts the next run. dry=1 = trial: reads everything, writes nothing.
+on:
+  workflow_dispatch:
+    inputs:
+      dry: { description: "1 = trial (no Meta, no R2 writes)", default: "1", required: false }
+      run_min: { description: "minutes before handing over to the next run", default: "320", required: false }
+permissions:
+  actions: write
+  contents: read
+concurrency:
+  group: orch-${{ inputs.dry }}
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.14" }
+      - run: pip install -q boto3
+      - name: orchestrator
+        env:
+          ORCH_DRY: ${{ inputs.dry }}
+          RUN_MIN: ${{ inputs.run_min }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          CF_R2_ENDPOINT: ${{ secrets.CF_R2_ENDPOINT }}
+          CF_R2_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          CF_R2_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          GITHUB_TOKEN2: ${{ secrets.META_GH_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash orch/run.sh
