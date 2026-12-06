@@ -2,7 +2,7 @@
 # (health.yml, cron */20, 0 private minutes). Reads R2 only (laptop heartbeat, night lock/state/plan, Meta worker heartbeats),
 # starts the night manager when NOBODY is in charge, and writes the full report to the PRIVATE brain repo
 # (status/LANES_STATUS.md) for the owner's phone Claude. The public log prints only one line of counts.
-import os, re, json, time, base64, urllib.request, boto3
+import os, re, sys, json, time, base64, urllib.request, boto3
 from botocore.config import Config
 P = "s2work/ai_lane/"; N = P + "night/"; B = os.environ["R2_BUCKET"]
 S3 = boto3.client("s3", endpoint_url=os.environ["CF_R2_ENDPOINT"], aws_access_key_id=os.environ["CF_R2_ACCESS_KEY_ID"],
@@ -18,6 +18,11 @@ def gh(m, url, token, body=None):
     with urllib.request.urlopen(r, timeout=60) as x:
         t = x.read(); return json.loads(t) if t else {}
 def ist(ts): return time.strftime("%d %b %H:%M", time.gmtime(ts + 5.5 * 3600))
+if sys.argv[1:] == ["wanted"]:   # 6 Dec: phone asks "status now" by pushing control/refresh.txt -> fresh check within ~1 min (0 private minutes)
+    try: sha = gh("GET", "/repos/goddudileep6393-collab/dileep-explains-brain/contents/control/refresh.txt", os.environ["BRAIN_TOKEN"])["sha"]
+    except Exception: sys.exit(1)
+    f = "/tmp/refresh_sha"; old = open(f).read() if os.path.exists(f) else None; open(f, "w").write(sha)
+    sys.exit(0 if old is not None and old != sha else 1)
 now = time.time(); out = []; problems = []
 # phone requests (owner 6 Dec "let it control"): brain repo control/requests.json = [{"do": "restart", "lane": "app POLISH"}, {"do": "start_night"}]
 REQ = f"/repos/{BRAIN}/contents/control/requests.json"; reqs, req_sha, did = [], None, []
@@ -101,7 +106,7 @@ if st:
 
 # 3. Meta workers (every account in the plan)
 plan = getj(N + "plan.json") or {}; accs = plan.get("acc", {})
-alive_w, dead, stopped, block = [], [], [], []
+alive_w, dead, stopped, block, detail = [], [], [], [], []
 for a, acc in sorted(accs.items(), key=lambda x: int(x[0])):
     if acc.get("stopped"): stopped.append(a); continue
     best = None
@@ -109,6 +114,8 @@ for a, acc in sorted(accs.items(), key=lambda x: int(x[0])):
         if now - o["LastModified"].timestamp() > 600: continue
         hb = getj(o["Key"]) or {}
         if not hb.get("exited") and now - hb.get("t", 0) <= 600 and (best is None or hb["t"] > best["t"]): best = hb
+    detail.append(f"| Meta {a} | " + ("BLOCKED" if best and STOPPAT.search(best.get("account_stop") or "") else "alive" if best else "no worker")
+                  + (f" | {round((now - best['t']) / 60)} min ago | {best.get('minutes', 0):.0f} min | {best.get('sent', 0)} / {best.get('done', 0)} / {best.get('failed', 0)} | {best.get('open', 0)} |" if best else " | - | - | - | - |"))
     if best and STOPPAT.search(best.get("account_stop") or ""): block.append(a)
     elif best: alive_w.append(a)
     else: dead.append(a)
@@ -121,6 +128,19 @@ if block: out.append(f"- STOP PAGE / RULES BLOCK: Meta {', '.join(block)}"); pro
 else: out.append("- blocked Meta accounts (stop page / rules): none")
 if stopped: out.append(f"- stopped by the lane (blocked/rested): Meta {', '.join(stopped)}")
 if len(dead) > 5: problems.append(f"{len(dead)} Meta accounts without a live worker")
+out.append(""); out.append("| account | worker | last sign of life | running for | sent / answered / failed | open tabs |"); out.append("|---|---|---|---|---|---|")
+out += detail
+
+# 4. GitHub accounts (list kept privately in R2; public check of each login, no tokens needed)
+ga = getj(P + "health/gh_accounts.json") or []
+if ga:
+    rows, bad = [], 0
+    for login, role in ga:
+        try: gh("GET", f"/users/{login}", os.environ["GITHUB_TOKEN"]); st_ = "working"
+        except Exception as e: st_ = "SUSPENDED or gone" if "404" in str(e) else "check failed"; bad += st_ != "working"
+        rows.append(f"| {login} | {role} | {st_} |")
+    out.append(""); out.append(f"## GitHub accounts: {len(ga) - bad}/{len(ga)} working"); out.append("| account | job | status |"); out.append("|---|---|---|"); out += rows
+
 
 if reqs:
     out.append(""); out.append("## Phone requests handled this check"); out += ["- " + x for x in did] or ["- (requests not understood: " + json.dumps(reqs)[:200] + ")"]
