@@ -31,6 +31,7 @@ jobs:
         run: |
           end=$((SECONDS + 330*60))
           while [ $SECONDS -lt $end ]; do
+            git pull -q origin main 2>/dev/null || true   # newest health.py every check
             timeout 300 python health.py || echo "check failed - next in 20 min"
             sleep 1200
           done
