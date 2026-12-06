@@ -48,6 +48,19 @@ if restarts:
     S3.put_object(Bucket=B, Key=P + "health/requests.json", Body=json.dumps(cur + restarts).encode(), ContentType="application/json")
     did += [f"restart {r['lane']} -> sent to the laptop (it acts within 5 min if the laptop is on)" for r in restarts]
 want_night = any(isinstance(r, dict) and r.get("do") == "start_night" for r in reqs)
+# hourly guardian / phone "note": {"do": "note", "text": "..."} -> appended (newest first) to main status/GUARDIAN.md for the owner
+notes = [str(r.get("text", ""))[:3000] for r in reqs if isinstance(r, dict) and r.get("do") == "note" and r.get("text")]
+if notes and os.environ.get("BRAIN_TOKEN"):
+    try:
+        gp = f"/repos/{BRAIN}/contents/status/GUARDIAN.md"
+        try: g = gh("GET", gp, os.environ["BRAIN_TOKEN"]); old, gsha = base64.b64decode(g["content"]).decode("utf-8"), g["sha"]
+        except Exception: old, gsha = "# Guardian reports (newest first)\n", None
+        head_, body_ = (old.split("\n", 1) + [""])[:2]
+        new = head_ + "\n\n" + "".join(f"## {ist(now)} IST\n{n.strip()}\n\n" for n in notes) + body_.strip()[:60000] + "\n"
+        b = {"message": "guardian report", "content": base64.b64encode(new.encode("utf-8")).decode(), "committer": {"name": "health-bot", "email": "health-bot@users.noreply.github.com"}}
+        if gsha: b["sha"] = gsha
+        gh("PUT", gp, os.environ["BRAIN_TOKEN"], b); did.append(f"note -> saved to status/GUARDIAN.md ({len(notes)})")
+    except Exception as e: did.append("note save failed " + type(e).__name__)
 # phone "apply_code" (owner 6 Dec: phone Claude should work like the laptop one): files the phone put under brain repo
 # code_updates/E/mb_builds/... -> checked -> R2 s2work/orch/code/ (the GitHub boss applies within 5 min, lane at round end)
 if any(isinstance(r, dict) and r.get("do") == "apply_code" for r in reqs) and os.environ.get("BRAIN_TOKEN"):
