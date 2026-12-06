@@ -6,7 +6,7 @@
 set -u
 O="$(cd "$(dirname "$0")" && pwd)"
 export MB_DATA="${MB_DATA:-$HOME/mb}" PYTHONPATH="$O" PYTHONUTF8=1 PYTHONIOENCODING=utf-8 MB_ENV_FILE=/nonexistent
-RUN_MIN="${RUN_MIN:-320}"; DRY="${ORCH_DRY:-0}"; T0=$(date +%s)
+RUN_MIN="${RUN_MIN:-300}"; DRY="${ORCH_DRY:-0}"; T0=$(date +%s)
 L="$MB_DATA/orchlogs"; mkdir -p "$L" "$MB_DATA/.journal"
 AL="$MB_DATA/E/mb_builds/shorts_v1/ai_lane"; AP="$MB_DATA/E/mb_builds/eduorbex_reels_v2"
 say() { echo "$(TZ=Asia/Kolkata date +%H:%M) $*"; }
