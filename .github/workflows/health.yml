@@ -1,5 +1,7 @@
 name: health
-run-name: lanes health check
+run-name: lanes health check (loop)
+# 6 Dec 06:30: GitHub's cron did not fire at all -> one long run checks every 20 min for ~5.5 h, then starts the next run itself.
+# cron stays only as a backup starter. Public repo = 0 minutes.
 on:
   schedule:
     - cron: "*/20 * * * *"
@@ -9,15 +11,15 @@ permissions:
   contents: read
 concurrency:
   group: health
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
       - run: pip install -q boto3
-      - run: python health.py
+      - name: check every 20 min, then hand over to the next run
         env:
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
           CF_R2_ENDPOINT: ${{ secrets.CF_R2_ENDPOINT }}
@@ -26,3 +28,11 @@ jobs:
           META_GH_TOKEN: ${{ secrets.META_GH_TOKEN }}
           BRAIN_TOKEN: ${{ secrets.BRAIN_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          end=$((SECONDS + 330*60))
+          while [ $SECONDS -lt $end ]; do
+            timeout 300 python health.py || echo "check failed - next in 20 min"
+            sleep 1200
+          done
+          curl -s -X POST -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/health.yml/dispatches" -d '{"ref":"main"}' && echo "next run requested"
