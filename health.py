@@ -37,6 +37,37 @@ if restarts:
     S3.put_object(Bucket=B, Key=P + "health/requests.json", Body=json.dumps(cur + restarts).encode(), ContentType="application/json")
     did += [f"restart {r['lane']} -> sent to the laptop (it acts within 5 min if the laptop is on)" for r in restarts]
 want_night = any(isinstance(r, dict) and r.get("do") == "start_night" for r in reqs)
+# phone "apply_code" (owner 6 Dec: phone Claude should work like the laptop one): files the phone put under brain repo
+# code_updates/E/mb_builds/... -> checked -> R2 s2work/orch/code/ (the GitHub boss applies within 5 min, lane at round end)
+if any(isinstance(r, dict) and r.get("do") == "apply_code" for r in reqs) and os.environ.get("BRAIN_TOKEN"):
+    import io, tarfile, ast
+    try:
+        tree = gh("GET", f"/repos/{BRAIN}/git/trees/main?recursive=1", os.environ["BRAIN_TOKEN"])["tree"]
+        files = [x["path"] for x in tree if x["type"] == "blob" and x["path"].startswith("code_updates/")]
+        okf, bad = [], []
+        for pth in files[:30]:
+            rel = pth[len("code_updates/"):]
+            if ".." in rel or not (rel.startswith("E/mb_builds/") or rel.startswith("E/knowledge_bank/")): bad.append(rel + " (folder not allowed)"); continue
+            f = gh("GET", f"/repos/{BRAIN}/contents/{pth}", os.environ["BRAIN_TOKEN"]); data = base64.b64decode(f["content"])
+            if rel.endswith(".py"):
+                try: ast.parse(data.decode("utf-8"))
+                except Exception as e: bad.append(rel + f" (does not parse: {type(e).__name__})"); continue
+            okf.append((rel, data, pth, f["sha"]))
+        if okf:
+            v = time.strftime("%Y%m%d_%H%M%S", time.gmtime(now + 5.5 * 3600)); buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+                for rel, data, _, _ in okf:
+                    ti = tarfile.TarInfo(rel); ti.size = len(data); ti.mtime = now; tf.addfile(ti, io.BytesIO(data))
+            key = f"s2work/orch/code/{v}.tar.gz"
+            S3.put_object(Bucket=B, Key=key, Body=buf.getvalue())
+            S3.put_object(Bucket=B, Key="s2work/orch/code/latest.json", Body=json.dumps({"v": v, "key": key, "files": [r for r, *_ in okf], "from": "phone"}).encode())
+            for rel, _, pth, sha in okf:   # applied -> remove from code_updates/ so it is never applied twice
+                try: gh("DELETE", f"/repos/{BRAIN}/contents/{pth}", os.environ["BRAIN_TOKEN"], {"message": "applied " + rel, "sha": sha,
+                        "committer": {"name": "health-bot", "email": "health-bot@users.noreply.github.com"}})
+                except Exception: pass
+        did.append(f"apply_code -> sent {len(okf)} file(s) to the GitHub boss (live within 5 min): {', '.join(r.split('/')[-1] for r, *_ in okf) or 'none'}"
+                   + (f" | REFUSED: {'; '.join(bad)}" if bad else ""))
+    except Exception as e: did.append("apply_code failed: " + type(e).__name__)
 
 # 0. who is the orchestrator? (6 Dec: s2work/orch/primary.json = {"primary": "github"} after the switch-over; default laptop)
 PRIM = (getj("s2work/orch/primary.json") or {}).get("primary", "laptop")
@@ -47,7 +78,20 @@ if PRIM == "github":
     orch_runs = [r for s in ("in_progress", "queued") for r in
                  gh("GET", f"/repos/{os.environ['GITHUB_REPOSITORY']}/actions/workflows/orch.yml/runs?status={s}&per_page=10", os.environ["GITHUB_TOKEN"])["workflow_runs"]
                  if "trial" not in (r.get("display_title") or "")]
-    if (olock is None or oage > 12) and not orch_runs:
+    def _exists(k):
+        try: S3.head_object(Bucket=B, Key=k); return True
+        except Exception: return False
+    # phone "restart_boss": graceful stop (run saves + exits), then restart here once it is gone
+    if any(isinstance(r, dict) and r.get("do") == "restart_boss" for r in reqs):
+        S3.put_object(Bucket=B, Key="s2work/orch/STOP", Body=b"phone: restart the boss")
+        S3.put_object(Bucket=B, Key="s2work/orch/restart_pending", Body=b"1")
+        did.append("restart_boss -> the GitHub boss is saving and stopping now; it is started fresh at the next check after it has stopped")
+    stop_on = _exists("s2work/orch/STOP"); pending = _exists("s2work/orch/restart_pending")
+    if pending and stop_on and olock is None and not orch_runs:   # it has stopped -> clear the stop and start fresh
+        S3.delete_object(Bucket=B, Key="s2work/orch/STOP"); S3.delete_object(Bucket=B, Key="s2work/orch/restart_pending"); stop_on = False
+    if stop_on:
+        out.append("- GitHub boss: STOP asked (" + ("restart pending" if pending else "laptop taking over / owner stop") + ") - not restarting it")
+    elif (olock is None or oage > 12) and not orch_runs:
         gh("POST", f"/repos/{os.environ['GITHUB_REPOSITORY']}/actions/workflows/orch.yml/dispatches", os.environ["GITHUB_TOKEN"], {"ref": "main", "inputs": {"dry": "0"}})
         orch_kicked = "RESTARTED the GitHub orchestrator (its lock was " + ("missing" if olock is None else f"{oage:.0f} min old") + ")"
         problems.append("GitHub orchestrator was down -> restarted")
