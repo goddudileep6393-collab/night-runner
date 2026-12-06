@@ -19,6 +19,19 @@ def gh(m, url, token, body=None):
         t = x.read(); return json.loads(t) if t else {}
 def ist(ts): return time.strftime("%d %b %H:%M", time.gmtime(ts + 5.5 * 3600))
 now = time.time(); out = []; problems = []
+# phone requests (owner 6 Dec "let it control"): brain repo control/requests.json = [{"do": "restart", "lane": "app POLISH"}, {"do": "start_night"}]
+REQ = f"/repos/{BRAIN}/contents/control/requests.json"; reqs, req_sha, did = [], None, []
+if os.environ.get("BRAIN_TOKEN"):
+    try:
+        f = gh("GET", REQ, os.environ["BRAIN_TOKEN"]); req_sha = f["sha"]
+        reqs = json.loads(base64.b64decode(f["content"]).decode("utf-8") or "[]")
+    except Exception: reqs = []
+restarts = [r for r in reqs if isinstance(r, dict) and r.get("do") == "restart" and r.get("lane")]
+if restarts:
+    cur = getj(P + "health/requests.json") or []
+    S3.put_object(Bucket=B, Key=P + "health/requests.json", Body=json.dumps(cur + restarts).encode(), ContentType="application/json")
+    did += [f"restart {r['lane']} -> sent to the laptop (it acts within 5 min if the laptop is on)" for r in restarts]
+want_night = any(isinstance(r, dict) and r.get("do") == "start_night" for r in reqs)
 
 # 1. laptop lanes
 lap = getj(P + "health/laptop.json")
@@ -32,10 +45,11 @@ else:
     if lap.get("stop_now_file"): out.append("- note: STOP_NOW file present (lane restarting)")
     out.append("| lane | last activity | status |"); out.append("|---|---|---|")
     for name, v in lap["lanes"].items():
-        st = "OK" if v["ok"] else "STOPPED"
+        st = "OK" if v["ok"] else ("HUNG (window open, no activity - needs the laptop session)" if v.get("hung") else "STOPPED")
         if v.get("error_in_last_line"): st += " (error in last line)"
         if not v["ok"] or v.get("error_in_last_line"): problems.append(name + " " + st)
         out.append(f"| {name} | {'-' if v['age_min'] is None else str(round(v['age_min'])) + ' min ago'} | {st} |")
+    if lap.get("actions"): out.append("\nLaptop auto-actions (latest):"); out += ["- " + x for x in lap["actions"]]
 
 # 2. who is in charge + kick
 lock = getj(N + "lock.json"); lage = (now - lock.get("t", 0)) / 60 if lock else None
@@ -43,9 +57,12 @@ alive = lock is not None and lage < 10
 night_runs = [r for s in ("in_progress", "queued") for r in
               gh("GET", f"/repos/{os.environ['GITHUB_REPOSITORY']}/actions/workflows/night.yml/runs?status={s}&per_page=5", os.environ["GITHUB_TOKEN"])["workflow_runs"]]
 kicked = ""
-if not alive and not night_runs:
+if night_runs and want_night: did.append("start_night asked - a night-runner run is already running")
+if (not alive or want_night) and not night_runs:
     gh("POST", f"/repos/{os.environ['GITHUB_REPOSITORY']}/actions/workflows/night.yml/dispatches", os.environ["GITHUB_TOKEN"], {"ref": "main"})
-    kicked = "STARTED the night manager now (nobody was in charge)"; problems.append("nobody was in charge -> night manager started")
+    kicked = "STARTED the night manager now (" + ("asked from phone" if alive else "nobody was in charge") + ")"
+    if not alive: problems.append("nobody was in charge -> night manager started")
+    if want_night: did.append("start_night -> night manager started" + (" (laptop is in charge, so it will hand straight back)" if alive else ""))
 out.append("")
 out.append(f"## In charge: {lock['holder'] if alive else 'NOBODY'}" + (f" (lock {lage:.0f} min old)" if lock else "") +
            (f" | night-runner run {night_runs[0]['status']}" if night_runs else "") + (f" | {kicked}" if kicked else ""))
@@ -76,6 +93,11 @@ if block: out.append(f"- STOP PAGE / RULES BLOCK: Meta {', '.join(block)}"); pro
 if stopped: out.append(f"- stopped by the lane (blocked/rested): Meta {', '.join(stopped)}")
 if len(dead) > 5: problems.append(f"{len(dead)} Meta accounts without a live worker")
 
+if reqs:
+    out.append(""); out.append("## Phone requests handled this check"); out += ["- " + x for x in did] or ["- (requests not understood: " + json.dumps(reqs)[:200] + ")"]
+    try: gh("PUT", REQ, os.environ["BRAIN_TOKEN"], {"message": "requests handled", "content": base64.b64encode(b"[]").decode(), "sha": req_sha,
+                                                   "committer": {"name": "health-bot", "email": "health-bot@users.noreply.github.com"}})
+    except Exception: pass
 head = f"# Lanes status - {ist(now)} IST\n\n**{'ALL OK' if not problems else 'PROBLEMS: ' + '; '.join(problems)}**\n\n"
 report = head + "\n".join(out) + "\n"
 S3.put_object(Bucket=B, Key=P + "health/status.md", Body=report.encode("utf-8"), ContentType="text/markdown")
