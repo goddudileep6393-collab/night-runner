@@ -33,10 +33,38 @@ if restarts:
     did += [f"restart {r['lane']} -> sent to the laptop (it acts within 5 min if the laptop is on)" for r in restarts]
 want_night = any(isinstance(r, dict) and r.get("do") == "start_night" for r in reqs)
 
+# 0. who is the orchestrator? (6 Dec: s2work/orch/primary.json = {"primary": "github"} after the switch-over; default laptop)
+PRIM = (getj("s2work/orch/primary.json") or {}).get("primary", "laptop")
+orch_kicked = ""
+if PRIM == "github":
+    gb = getj(P + "health/github.json"); olock = getj("s2work/orch/lock.json")
+    oage = (now - olock.get("t", 0)) / 60 if olock else None
+    orch_runs = [r for s in ("in_progress", "queued") for r in
+                 gh("GET", f"/repos/{os.environ['GITHUB_REPOSITORY']}/actions/workflows/orch.yml/runs?status={s}&per_page=10", os.environ["GITHUB_TOKEN"])["workflow_runs"]
+                 if "trial" not in (r.get("display_title") or "")]
+    if (olock is None or oage > 12) and not orch_runs:
+        gh("POST", f"/repos/{os.environ['GITHUB_REPOSITORY']}/actions/workflows/orch.yml/dispatches", os.environ["GITHUB_TOKEN"], {"ref": "main", "inputs": {"dry": "0"}})
+        orch_kicked = "RESTARTED the GitHub orchestrator (its lock was " + ("missing" if olock is None else f"{oage:.0f} min old") + ")"
+        problems.append("GitHub orchestrator was down -> restarted")
+    gage = (now - gb["t"]) / 60 if gb else None
+    out.append(f"## GitHub orchestrator (the boss): {'RUNNING' if gb and gage < 15 else 'NO HEARTBEAT'}" + (f" (heartbeat {gage:.0f} min ago, run {gb.get('run')})" if gb else "")
+               + (f" | {orch_kicked}" if orch_kicked else ""))
+    if gb and gage < 15:
+        out.append("| lane | last activity | status |"); out.append("|---|---|---|")
+        for name, v in gb["lanes"].items():
+            st_ = "OK" if v["ok"] else "STOPPED"
+            if not v["ok"]: problems.append("GitHub " + name + " STOPPED")
+            out.append(f"| {name} | {'-' if v['age_min'] is None else str(round(v['age_min'])) + ' min ago'} | {st_} |")
+    elif not orch_kicked: problems.append("GitHub orchestrator: no heartbeat")
+    out.append("")
 # 1. laptop lanes
 lap = getj(P + "health/laptop.json")
 lap_age = (now - lap["t"]) / 60 if lap else None
-if not lap or lap_age > 15:
+if PRIM == "github" and (not lap or lap_age > 15):
+    out.append("## Laptop: off (fine - GitHub is the boss)")
+elif PRIM == "github":
+    out.append(f"## Laptop: ON, follower only (heartbeat {lap_age:.0f} min ago) - its lanes are meant to be stopped")
+elif not lap or lap_age > 15:
     out.append(f"## Laptop: OFF or asleep (last heartbeat {'never' if not lap else ist(lap['t']) + f' IST, {lap_age:.0f} min ago'})")
     problems.append("laptop off")
 else:
@@ -58,7 +86,7 @@ night_runs = [r for s in ("in_progress", "queued") for r in
               gh("GET", f"/repos/{os.environ['GITHUB_REPOSITORY']}/actions/workflows/night.yml/runs?status={s}&per_page=5", os.environ["GITHUB_TOKEN"])["workflow_runs"]]
 kicked = ""
 if night_runs and want_night: did.append("start_night asked - a night-runner run is already running")
-if (not alive or want_night) and not night_runs:
+if PRIM != "github" and (not alive or want_night) and not night_runs:   # GitHub primary: the orchestrator itself is restarted above, never the night manager
     gh("POST", f"/repos/{os.environ['GITHUB_REPOSITORY']}/actions/workflows/night.yml/dispatches", os.environ["GITHUB_TOKEN"], {"ref": "main"})
     kicked = "STARTED the night manager now (" + ("asked from phone" if alive else "nobody was in charge") + ")"
     if not alive: problems.append("nobody was in charge -> night manager started")
