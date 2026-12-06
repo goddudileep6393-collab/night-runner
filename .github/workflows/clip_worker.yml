@@ -12,6 +12,7 @@ on:
     inputs:
       account: { description: 'Meta account number (e.g. 10)', required: true }
       max_min: { description: 'run length in minutes (sending stops 30 min before)', required: false, default: '300' }
+      force: { description: '1 = ignore live text worker (collect-only emergencies)', required: false, default: '0' }
 
 concurrency:
   group: clip-worker-${{ inputs.account }}
@@ -30,6 +31,7 @@ jobs:
       MAX_INFLIGHT: "8"
       FIRST_LOOK_S: "240"
       STAGGER_S: "10"
+      FORCE: ${{ inputs.force }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
