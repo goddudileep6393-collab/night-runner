@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# run.sh (6 Dec 2026) - ONE GitHub run of the whole orchestrator (owner: "everything on GitHub, laptop can be off").
+# restore working copy from R2 -> run lane.py + the 7 app loops (same commands as the laptop windows) + sync every 15 min
+# -> after RUN_MIN minutes: stop loops, lane exits at round end, final snapshot, release lock, start the next run.
+# Public repo: this log shows COUNTS ONLY; all program output goes to $MB_DATA/orchlogs and to R2 (s2work/orch/logs/).
+set -u
+O="$(cd "$(dirname "$0")" && pwd)"
+export MB_DATA="${MB_DATA:-$HOME/mb}" PYTHONPATH="$O" PYTHONUTF8=1 PYTHONIOENCODING=utf-8 MB_ENV_FILE=/nonexistent
+RUN_MIN="${RUN_MIN:-320}"; DRY="${ORCH_DRY:-0}"; T0=$(date +%s)
+L="$MB_DATA/orchlogs"; mkdir -p "$L" "$MB_DATA/.journal"
+AL="$MB_DATA/E/mb_builds/shorts_v1/ai_lane"; AP="$MB_DATA/E/mb_builds/eduorbex_reels_v2"
+say() { echo "$(TZ=Asia/Kolkata date +%H:%M) $*"; }
+
+if [ "$DRY" != "1" ]; then python "$O/orch_lock.py" take || { say "another orchestrator run is in charge - exiting"; exit 0; }; fi
+python "$O/orch_io.py" restore > "$L/restore.log" 2>&1 || { say "restore FAILED"; python "$O/orch_lock.py" release; exit 1; }
+say "restored: $(grep -c . "$L/restore.log") lines | $(tail -1 "$L/restore.log" | tr -cd '0-9 |a-z:' | cut -c1-60)"
+rm -f "$AL/STOP" "$AL/STOP_NOW" "$AL/runner.lock" "$MB_DATA/.journal/STOP_LOOPS"
+
+# lane.py, restarted if it dies (like lane_watchdog on the laptop)
+( while [ ! -f "$MB_DATA/.journal/STOP_LOOPS" ]; do
+    rm -f "$AL/runner.lock"; (cd "$AL" && python -u lane.py >> "$L/lane_console.log" 2>&1)
+    [ -f "$MB_DATA/.journal/STOP_LOOPS" ] || { echo "$(date) lane exited - restart in 30 s" >> "$L/lane_console.log"; sleep 30; }
+  done ) &
+LANE_PID=$!
+
+# the 7 app loops = same commands and pauses as the laptop windows (restart_app_loops_1205.cmd etc.)
+loop() { local name=$1 pause=$2; shift 2
+  while [ ! -f "$MB_DATA/.journal/STOP_LOOPS" ]; do
+    for c in "$@"; do (cd "$AP" && eval "python $c" >> "$L/${name}_loop_console.txt" 2>&1); done
+    for i in $(seq 1 $((pause / 10))); do [ -f "$MB_DATA/.journal/STOP_LOOPS" ] && break; sleep 10; done
+  done; }
+loop lang4 1200 "lang_queue.py check 500" "lang_queue.py send 500" &
+loop mockq 1800 "mock_queue.py check 200" "mock_queue.py send 200" &
+loop review2 1800 "reels_teach.py send 200" &
+loop review 1800 "reels_review.py send 200" &
+loop final 1200 "final_queue.py apply" "final_queue.py send 300" "final_queue.py mock" &
+loop style 1200 "style_queue.py apply" "style_queue.py send 2000" &
+loop polish 1200 "polish_queue.py apply" "polish_queue.py send 2500" &
+
+# heartbeat (health check reads it) + sync to R2 every 15 min + logs to R2
+( n=0; while [ ! -f "$MB_DATA/.journal/STOP_LOOPS" ]; do
+    python "$O/orch_beat.py" >> "$L/beat.log" 2>&1
+    [ "$DRY" != "1" ] && python "$O/orch_lock.py" refresh >> "$L/beat.log" 2>&1
+    n=$((n + 1)); if [ $((n % 3)) -eq 0 ]; then python "$O/orch_io.py" sync >> "$L/sync.log" 2>&1; python "$O/orch_beat.py" logs >> "$L/beat.log" 2>&1; fi
+    sleep 300; done ) &
+
+# main clock: stop at RUN_MIN, or earlier when the owner / health check writes s2work/orch/STOP
+while [ $(( ($(date +%s) - T0) / 60 )) -lt "$RUN_MIN" ]; do
+  sleep 60
+  python "$O/orch_lock.py" stopasked && { say "stop asked"; break; }
+  if [ $(( ($(date +%s) - T0) % 1800 )) -lt 60 ]; then say "alive | $(python "$O/orch_beat.py" counts 2>/dev/null)"; fi
+done
+
+say "stopping: loops end now, lane at its round end (max 15 min)"
+touch "$MB_DATA/.journal/STOP_LOOPS" "$AL/STOP_NOW"
+for i in $(seq 1 90); do pgrep -f "python -u lane.py" >/dev/null || break; sleep 10; done
+sleep 20
+python "$O/orch_io.py" snapshot > "$L/snapshot.log" 2>&1; say "snapshot: $(tail -1 "$L/snapshot.log" | tr -cd '0-9 |a-z:' | cut -c1-60)"
+python "$O/orch_beat.py" logs >> "$L/beat.log" 2>&1
+if [ "$DRY" != "1" ]; then
+  python "$O/orch_lock.py" release
+  if ! python "$O/orch_lock.py" stopasked; then python "$O/orch_lock.py" next && say "next run requested"; fi
+fi
+say "run finished"
