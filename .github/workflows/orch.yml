@@ -31,6 +31,7 @@ jobs:
           CF_R2_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
           CF_R2_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
           GITHUB_TOKEN2: ${{ secrets.META_GH_TOKEN }}
+          GITHUB_TOKEN4: ${{ secrets.GITHUB_TOKEN }}   # 6 Dec: lane.py starts/lists Meta 21+22 workers in THIS repo (built-in token, actions: write)
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           KAGGLE_KEY1: ${{ inputs.dry == '0' && secrets.KAGGLE_KEY1 || '' }}
           KAGGLE_KEY2: ${{ inputs.dry == '0' && secrets.KAGGLE_KEY2 || '' }}
