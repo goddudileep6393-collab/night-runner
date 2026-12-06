@@ -18,19 +18,30 @@ def gh(m, url, token, body=None):
     with urllib.request.urlopen(r, timeout=60) as x:
         t = x.read(); return json.loads(t) if t else {}
 def ist(ts): return time.strftime("%d %b %H:%M", time.gmtime(ts + 5.5 * 3600))
+# 6 Dec 11:00: cloud Claude sessions (phone, hourly guardian) push to THEIR OWN branch (ccr-...), not main -> read control files on every branch
+def branches():
+    try: return [b["name"] for b in gh("GET", f"/repos/{BRAIN}/branches?per_page=100", os.environ["BRAIN_TOKEN"])]
+    except Exception: return ["main"]
 if sys.argv[1:] == ["wanted"]:   # 6 Dec: phone asks "status now" by pushing control/refresh.txt -> fresh check within ~1 min (0 private minutes)
-    try: sha = gh("GET", "/repos/goddudileep6393-collab/dileep-explains-brain/contents/control/refresh.txt", os.environ["BRAIN_TOKEN"])["sha"]
-    except Exception: sys.exit(1)
+    sig = []
+    for b in branches():
+        try: sig.append(b + ":" + gh("GET", f"/repos/{BRAIN}/contents/control/refresh.txt?ref={b}", os.environ["BRAIN_TOKEN"])["sha"])
+        except Exception: pass
+    if not sig: sys.exit(1)
+    sha = "|".join(sorted(sig))
     f = "/tmp/refresh_sha"; old = open(f).read() if os.path.exists(f) else None; open(f, "w").write(sha)
     sys.exit(0 if old is not None and old != sha else 1)
 now = time.time(); out = []; problems = []
 # phone requests (owner 6 Dec "let it control"): brain repo control/requests.json = [{"do": "restart", "lane": "app POLISH"}, {"do": "start_night"}]
 REQ = f"/repos/{BRAIN}/contents/control/requests.json"; reqs, req_sha, did = [], None, []
-if os.environ.get("BRAIN_TOKEN"):
+REQ_AT = []   # (branch, sha) of every non-empty requests.json -> cleared after handling
+BRS = branches() if os.environ.get("BRAIN_TOKEN") else []
+for b_ in BRS:
     try:
-        f = gh("GET", REQ, os.environ["BRAIN_TOKEN"]); req_sha = f["sha"]
-        reqs = json.loads(base64.b64decode(f["content"]).decode("utf-8") or "[]")
-    except Exception: reqs = []
+        f = gh("GET", f"{REQ}?ref={b_}", os.environ["BRAIN_TOKEN"])
+        r_ = json.loads(base64.b64decode(f["content"]).decode("utf-8") or "[]")
+        if r_: reqs += r_ if isinstance(r_, list) else [r_]; REQ_AT.append((b_, f["sha"]))
+    except Exception: pass
 restarts = [r for r in reqs if isinstance(r, dict) and r.get("do") == "restart" and r.get("lane")]
 if restarts:
     cur = getj(P + "health/requests.json") or []
@@ -42,27 +53,30 @@ want_night = any(isinstance(r, dict) and r.get("do") == "start_night" for r in r
 if any(isinstance(r, dict) and r.get("do") == "apply_code" for r in reqs) and os.environ.get("BRAIN_TOKEN"):
     import io, tarfile, ast
     try:
-        tree = gh("GET", f"/repos/{BRAIN}/git/trees/main?recursive=1", os.environ["BRAIN_TOKEN"])["tree"]
-        files = [x["path"] for x in tree if x["type"] == "blob" and x["path"].startswith("code_updates/")]
+        files = []   # (branch, path) on every branch
+        for b_ in BRS:
+            try: tree = gh("GET", f"/repos/{BRAIN}/git/trees/{b_}?recursive=1", os.environ["BRAIN_TOKEN"])["tree"]
+            except Exception: continue
+            files += [(b_, x["path"]) for x in tree if x["type"] == "blob" and x["path"].startswith("code_updates/")]
         okf, bad = [], []
-        for pth in files[:30]:
+        for br, pth in files[:30]:
             rel = pth[len("code_updates/"):]
             if ".." in rel or not (rel.startswith("E/mb_builds/") or rel.startswith("E/knowledge_bank/")): bad.append(rel + " (folder not allowed)"); continue
-            f = gh("GET", f"/repos/{BRAIN}/contents/{pth}", os.environ["BRAIN_TOKEN"]); data = base64.b64decode(f["content"])
+            f = gh("GET", f"/repos/{BRAIN}/contents/{pth}?ref={br}", os.environ["BRAIN_TOKEN"]); data = base64.b64decode(f["content"])
             if rel.endswith(".py"):
                 try: ast.parse(data.decode("utf-8"))
                 except Exception as e: bad.append(rel + f" (does not parse: {type(e).__name__})"); continue
-            okf.append((rel, data, pth, f["sha"]))
+            okf.append((rel, data, pth, f["sha"], br))
         if okf:
             v = time.strftime("%Y%m%d_%H%M%S", time.gmtime(now + 5.5 * 3600)); buf = io.BytesIO()
             with tarfile.open(fileobj=buf, mode="w:gz") as tf:
-                for rel, data, _, _ in okf:
+                for rel, data, *_ in okf:
                     ti = tarfile.TarInfo(rel); ti.size = len(data); ti.mtime = now; tf.addfile(ti, io.BytesIO(data))
             key = f"s2work/orch/code/{v}.tar.gz"
             S3.put_object(Bucket=B, Key=key, Body=buf.getvalue())
             S3.put_object(Bucket=B, Key="s2work/orch/code/latest.json", Body=json.dumps({"v": v, "key": key, "files": [r for r, *_ in okf], "from": "phone"}).encode())
-            for rel, _, pth, sha in okf:   # applied -> remove from code_updates/ so it is never applied twice
-                try: gh("DELETE", f"/repos/{BRAIN}/contents/{pth}", os.environ["BRAIN_TOKEN"], {"message": "applied " + rel, "sha": sha,
+            for rel, _, pth, sha, br in okf:   # applied -> remove from code_updates/ (on its branch) so it is never applied twice
+                try: gh("DELETE", f"/repos/{BRAIN}/contents/{pth}", os.environ["BRAIN_TOKEN"], {"message": "applied " + rel, "sha": sha, "branch": br,
                         "committer": {"name": "health-bot", "email": "health-bot@users.noreply.github.com"}})
                 except Exception: pass
         did.append(f"apply_code -> sent {len(okf)} file(s) to the GitHub boss (live within 5 min): {', '.join(r.split('/')[-1] for r, *_ in okf) or 'none'}"
@@ -141,7 +155,7 @@ if PRIM != "github" and (not alive or want_night) and not night_runs:   # GitHub
     if not alive: problems.append("nobody was in charge -> night manager started")
     if want_night: did.append("start_night -> night manager started" + (" (laptop is in charge, so it will hand straight back)" if alive else ""))
 out.append("")
-out.append(f"## In charge: {lock['holder'] if alive else 'NOBODY'}" + (f" (lock {lage:.0f} min old)" if lock else "") +
+out.append(f"## In charge (night lock): {('the lane on GitHub' if PRIM == 'github' and lock and lock.get('holder') == 'laptop' else lock['holder']) if alive else 'NOBODY'}" + (f" (lock {lage:.0f} min old)" if lock else "") +
            (f" | night-runner run {night_runs[0]['status']}" if night_runs else "") + (f" | {kicked}" if kicked else ""))
 st = getj(N + "state.json")
 if st:
@@ -188,9 +202,10 @@ if ga:
 
 if reqs:
     out.append(""); out.append("## Phone requests handled this check"); out += ["- " + x for x in did] or ["- (requests not understood: " + json.dumps(reqs)[:200] + ")"]
-    try: gh("PUT", REQ, os.environ["BRAIN_TOKEN"], {"message": "requests handled", "content": base64.b64encode(b"[]").decode(), "sha": req_sha,
-                                                   "committer": {"name": "health-bot", "email": "health-bot@users.noreply.github.com"}})
-    except Exception: pass
+    for b_, sha_ in REQ_AT:   # clear on the branch it came from
+        try: gh("PUT", REQ, os.environ["BRAIN_TOKEN"], {"message": "requests handled", "content": base64.b64encode(b"[]").decode(), "sha": sha_, "branch": b_,
+                                                       "committer": {"name": "health-bot", "email": "health-bot@users.noreply.github.com"}})
+        except Exception: pass
 head = f"# Lanes status - {ist(now)} IST\n\n**{'ALL OK' if not problems else 'PROBLEMS: ' + '; '.join(problems)}**\n\n"
 report = head + "\n".join(out) + "\n"
 S3.put_object(Bucket=B, Key=P + "health/status.md", Body=report.encode("utf-8"), ContentType="text/markdown")
