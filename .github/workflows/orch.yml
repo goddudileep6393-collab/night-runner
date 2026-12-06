@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       dry: { description: "1 = trial (no Meta, no R2 writes)", default: "1", required: false }
-      run_min: { description: "minutes before handing over to the next run", default: "320", required: false }
+      run_min: { description: "minutes before handing over to the next run", default: "300", required: false }
 permissions:
   actions: write
   contents: read
