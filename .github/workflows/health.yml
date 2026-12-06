@@ -33,7 +33,8 @@ jobs:
           while [ $SECONDS -lt $end ]; do
             git pull -q origin main 2>/dev/null || true   # newest health.py every check
             timeout 300 python health.py || echo "check failed - next in 20 min"
-            sleep 1200
+            python health.py wanted >/dev/null 2>&1 || true   # remember the current refresh.txt
+            for i in $(seq 1 20); do sleep 60; python health.py wanted 2>/dev/null && { echo "status asked from phone"; break; }; done
           done
           curl -s -X POST -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github+json" \
             "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/health.yml/dispatches" -d '{"ref":"main"}' && echo "next run requested"
