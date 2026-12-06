@@ -17,6 +17,15 @@ if os.name != "nt" and os.environ.get("MB_DATA"):
         if m: return _D + "/" + m.group(1).upper() + "/" + p[3:].replace("\\", "/")
         if "\\" in p and (p.startswith(_D) or p.startswith("/")): return p.replace("\\", "/")
         return p
+    # 6 Dec trial: Python's module loader looks at sys.path entries itself (not via os/open) -> 'E:\...\job' import paths
+    # failed (lane: No module named gh_job). This hook maps any Windows-style sys.path entry to its $MB_DATA copy.
+    import importlib.machinery as _im
+    _FF = _im.FileFinder.path_hook((_im.ExtensionFileLoader, _im.EXTENSION_SUFFIXES), (_im.SourceFileLoader, _im.SOURCE_SUFFIXES),
+                                   (_im.SourcelessFileLoader, _im.BYTECODE_SUFFIXES))
+    def _win_hook(entry):
+        if isinstance(entry, str) and (_DRIVE.match(entry) or ("\\" in entry and entry.startswith(_D))): return _FF(_n(entry))
+        raise ImportError("not a Windows path")
+    sys.path_hooks.insert(0, _win_hook); sys.path_importer_cache.clear()
     def _journal(p):
         try:
             with builtins._mb_open(os.path.join(_J, "deleted.txt"), "a", encoding="utf-8") as f: f.write(_n(p) + "\n")
