@@ -110,6 +110,9 @@ def codepull():   # 6 Dec owner "change something in the middle": laptop push_co
     # 6 Dec 16:45: apply EVERY update newer than the last applied one, in order (was: only latest.json -> quick pushes in a row were lost)
     vf = os.path.join(D, ".journal", "code_v"); done = open(vf).read().strip() if os.path.exists(vf) else ""
     base = (getj(P + "chain.json") or {}).get("base", "")
+    if base.endswith("_gh"):   # 7 Dec owner: GitHub snapshot stamps are UTC, laptop push stamps are IST -> compare in IST (every new run re-applied ~5 h of old updates)
+        try: base = time.strftime("%Y%m%d_%H%M%S", time.gmtime(time.mktime(time.strptime(base[:15], "%Y%m%d_%H%M%S")) - time.mktime(time.gmtime(0)) + 5.5 * 3600))
+        except Exception: pass
     ks = []
     for pg in s3.get_paginator("list_objects_v2").paginate(Bucket=B, Prefix=P + "code/"):
         ks += [o["Key"] for o in pg.get("Contents", []) if o["Key"].endswith(".tar.gz")]
