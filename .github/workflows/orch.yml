@@ -33,6 +33,7 @@ jobs:
           GITHUB_TOKEN2: ${{ secrets.META_GH_TOKEN }}
           GITHUB_TOKEN4: ${{ secrets.GITHUB_TOKEN }}   # 6 Dec: lane.py starts/lists Meta 21+22 workers in THIS repo (built-in token, actions: write)
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN5: ${{ secrets.DILEEP143_TOKEN }}   # 7 Dec owner: start Meta 23-32 workers on dileep143 (empty until the secret exists -> accounts stay off)
           KAGGLE_KEY1: ${{ inputs.dry == '0' && secrets.KAGGLE_KEY1 || '' }}
           KAGGLE_KEY2: ${{ inputs.dry == '0' && secrets.KAGGLE_KEY2 || '' }}
           KAGGLE_KEY3: ${{ inputs.dry == '0' && secrets.KAGGLE_KEY3 || '' }}
