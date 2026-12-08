@@ -38,6 +38,20 @@ loop final 600 "final_queue.py apply" "final_queue.py send 300" "final_queue.py 
 loop style 600 "style_queue.py apply" "style_queue.py send 2000" &
 loop polish 600 "polish_queue.py apply" "polish_queue.py send 2500" &
 
+# fleet_fix jobs (8 Dec 2026 owner: "move the senders to the GitHub orchestrator"): each fleet_fix/gh_jobs/<name>.cmd holds ONE
+# python command (run from fleet_fix). Kept running (restarted if it dies), skipped once <name>.done exists (written on exit 0).
+# Each job is its own process group (setsid): at stop it is ended by its saved PID only. Logs: $L/ghjob_<name>.log
+GJ="$AP/fleet_fix/gh_jobs"
+( while [ ! -f "$MB_DATA/.journal/STOP_LOOPS" ]; do
+    for f in "$GJ"/*.cmd; do [ -e "$f" ] || continue; n=$(basename "$f" .cmd)
+      [ -f "$GJ/$n.done" ] && continue
+      p=$(cat "$L/ghjob_$n.pid" 2>/dev/null); [ -n "$p" ] && kill -0 "$p" 2>/dev/null && continue
+      setsid bash -c 'exec 9>"$5"; flock -n 9 || exit 3; echo $$ > "$6"; cd "$1/fleet_fix" && python -u $(tr -d "\r" < "$2") >> "$3" 2>&1 && touch "$4"' _ "$AP" "$f" "$L/ghjob_$n.log" "$GJ/$n.done" "$L/ghjob_$n.lock" "$L/ghjob_$n.pid" &
+      sleep 2; say "fleet job started: $n"   # PID written from inside the job; flock = never two copies of one job
+    done
+    for i in 1 2 3 4 5 6; do [ -f "$MB_DATA/.journal/STOP_LOOPS" ] && break; sleep 10; done
+  done ) &
+
 # heartbeat (health check reads it) + sync to R2 every 15 min + logs to R2
 ( n=0; while [ ! -f "$MB_DATA/.journal/STOP_LOOPS" ]; do
     python "$O/orch_beat.py" >> "$L/beat.log" 2>&1
@@ -55,6 +69,7 @@ done
 
 say "stopping: loops end now, lane at its round end (max 15 min)"
 touch "$MB_DATA/.journal/STOP_LOOPS" "$AL/STOP_NOW"
+for pf in "$L"/ghjob_*.pid; do [ -e "$pf" ] && kill -TERM -- "-$(cat "$pf")" 2>/dev/null; done   # fleet jobs: saved PIDs only (state files are written atomically)
 for i in $(seq 1 90); do pgrep -f "python -u lane.py" >/dev/null || break; sleep 10; done
 sleep 20
 python "$O/orch_io.py" snapshot > "$L/snapshot.log" 2>&1; say "snapshot: $(tail -1 "$L/snapshot.log" | tr -cd '0-9 |a-z:' | cut -c1-60)"
