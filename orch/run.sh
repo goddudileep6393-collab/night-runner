@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # run.sh (6 Dec 2026) - ONE GitHub run of the whole orchestrator (owner: "everything on GitHub, laptop can be off").
-# restore working copy from R2 -> run lane.py + the 7 app loops (same commands as the laptop windows) + sync every 15 min
+# restore working copy from R2 -> run lane.py + the 7 app loops (same commands as the laptop windows) + sync every 5 min
 # -> after RUN_MIN minutes: stop loops, lane exits at round end, final snapshot, release lock, start the next run.
 # Public repo: this log shows COUNTS ONLY; all program output goes to $MB_DATA/orchlogs and to R2 (s2work/orch/logs/).
 set -u
@@ -52,12 +52,12 @@ GJ="$AP/fleet_fix/gh_jobs"
     for i in 1 2 3 4 5 6; do [ -f "$MB_DATA/.journal/STOP_LOOPS" ] && break; sleep 10; done
   done ) &
 
-# heartbeat (health check reads it) + sync to R2 every 15 min + logs to R2
+# heartbeat (health check reads it) + sync to R2 every 5 min + logs to R2
 ( n=0; while [ ! -f "$MB_DATA/.journal/STOP_LOOPS" ]; do
     python "$O/orch_beat.py" >> "$L/beat.log" 2>&1
     python "$O/orch_io.py" codepull >> "$L/code.log" 2>&1; tail -1 "$L/code.log" 2>/dev/null | grep -q LANE_RESTART && [ ! -f "$L/.code_seen_$(tail -1 "$L/code.log" | cut -d' ' -f3)" ] && { touch "$L/.code_seen_$(tail -1 "$L/code.log" | cut -d' ' -f3)" "$AL/STOP_NOW"; say "new lane.py - lane restarts at its round end"; }
     [ "$DRY" != "1" ] && python "$O/orch_lock.py" refresh >> "$L/beat.log" 2>&1
-    n=$((n + 1)); if [ $((n % 3)) -eq 0 ]; then python "$O/orch_io.py" sync >> "$L/sync.log" 2>&1; python "$O/orch_beat.py" logs >> "$L/beat.log" 2>&1; fi
+    n=$((n + 1)); if [ $((n % 1)) -eq 0 ]; then python "$O/orch_io.py" sync >> "$L/sync.log" 2>&1; python "$O/orch_beat.py" logs >> "$L/beat.log" 2>&1; fi
     sleep 300; done ) &
 
 # main clock: stop at RUN_MIN, or earlier when the owner / health check writes s2work/orch/STOP
