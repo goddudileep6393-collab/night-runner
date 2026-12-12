@@ -1,4 +1,4 @@
-r"""webfetch.py (12 Dec 2026; v2 same day: no 8,000-char cut (pages kept up to 60,000 chars), official PDFs via pypdf, div-built pages read; sites that refuse us are skipped) - owner: 'make it parallel, use all workers to search the web'. Runs as ONE SHARD of the webfetch.yml matrix
+r"""webfetch.py (12 Dec 2026; v2 same day: no 8,000-char cut (pages kept up to 60,000 chars), official PDFs via pypdf, clean page text via trafilatura, div-built pages read; sites that refuse us are skipped) - owner: 'make it parallel, use all workers to search the web'. Runs as ONE SHARD of the webfetch.yml matrix
 (each shard = its own GitHub runner = its own IP, so Wikipedia limits do not add up). No LLM here.
 Input : R2 s2work/gp/queue/<batch>.json  [{reel, queries[], urls[]}]   Shard i of N takes items i, i+N, i+2N ...
 Output: R2 s2work/gp/pages/<reel>.json.gz {reel, wiki:[[query,title,text]], web:[[url,site,text]], official:[[url,site,text]] (<=4 official sites cited by the Wikipedia articles; sites that refuse automated readers, e.g. PIB, skipped), t} - uploaded as soon as each reel is done;
@@ -7,6 +7,8 @@ import gzip, html, json, os, re, sys, time, urllib.parse, urllib.request, urllib
 import boto3, subprocess
 try: import pypdf  # official PDFs (gazette, ministry reports)
 except ImportError: subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', 'pypdf'])
+try: import trafilatura  # clean main text of a web page (open source)
+except ImportError: subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', 'trafilatura'])
 s3 = boto3.client("s3", endpoint_url=os.environ["CF_R2_ENDPOINT"], aws_access_key_id=os.environ["CF_R2_ACCESS_KEY_ID"],
                   aws_secret_access_key=os.environ["CF_R2_SECRET_ACCESS_KEY"], region_name="auto")
 B = os.environ["R2_BUCKET"]; BATCH, I, N = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
@@ -51,6 +53,11 @@ def web(u):
         except Exception: body = ""
         return [u, u.split("/")[2], re.sub(r"[ \t]+", " ", body)[:60000]]
     h = raw.decode("utf-8", "ignore")
+    try:
+        import trafilatura
+        t = trafilatura.extract(h, include_tables=True, include_comments=False, favor_recall=True) or ""
+        if len(t) > 1500: return [u, u.split("/")[2], t[:60000]]
+    except Exception: pass
     h = re.sub(r"(?is)<(script|style|nav|header|footer|aside|form|noscript)[^>]*>.*?</\1>", " ", h)
     ps = [re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", p))).strip() for p in re.findall(r"(?is)<(?:p|li|h2|h3|td)[^>]*>(.*?)</(?:p|li|h2|h3|td)>", h)]
     body = " \n".join(p for p in ps if len(p) > 40)
