@@ -1,0 +1,36 @@
+name: crawl
+run-name: crawl ${{ inputs.site }} x${{ inputs.shards }}
+# 12 Dec 2026: polite current-affairs crawl (3 s per page per runner, robots.txt respected). Text only -> R2.
+on:
+  workflow_dispatch:
+    inputs:
+      site: { description: "vajiram | drishti | byjus", required: true }
+      shards: { description: "parallel runners", default: "1", required: false }
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      idx: ${{ steps.m.outputs.idx }}
+    steps:
+      - id: m
+        run: echo "idx=$(python3 -c "import json;print(json.dumps(list(range(int('${{ inputs.shards }}')))))")" >> "$GITHUB_OUTPUT"
+  crawl:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJson(needs.plan.outputs.idx) }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q boto3 trafilatura
+      - name: crawl
+        env:
+          CF_R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          CF_R2_ENDPOINT: ${{ secrets.CF_R2_ENDPOINT }}
+          CF_R2_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          CF_R2_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+        run: python crawl/crawl_gh.py "${{ inputs.site }}" "${{ matrix.shard }}" "${{ inputs.shards }}"
