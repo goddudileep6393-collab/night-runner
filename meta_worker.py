@@ -523,7 +523,7 @@ with sync_playwright() as p:
                 if more and it.get("clicks", 0) < 5: it["clicks"] = it.get("clicks", 0) + more; stable = False
             it["prev_len"] = n
             # owner 28 Nov 17:20: Meta sometimes shows only the spinning logo and never answers -> ask once more IN THE SAME CHAT before giving up
-            if not stable and n < 50 and not it.get("nudged") and time.time() - it["sent_t"] > 3 * 60:   # owner 28 Nov 18:13: a short follow-up makes Meta answer at once (spinner counts as busy, so no busy check)
+            if not stable and n < 50 and not it.get("nudged") and time.time() - it["sent_t"] > 60 * it.get("nudge_min", 12 if it.get("mode") == "thinking" else 3):   # 14 Dec: Meta Thinking got slow (replies after 5-10 min); a 3-min nudge STOPPED the running reply ("Request was stopped")   # owner 28 Nov 18:13: a short follow-up makes Meta answer at once (spinner counts as busy, so no busy check)
                 try:
                     ed = pg.locator("[data-lexical-editor]:visible, [contenteditable='true']:visible, textarea:visible").first
                     ed.click(); time.sleep(0.8); pg.keyboard.insert_text("Could you please reply"); time.sleep(1.5)
